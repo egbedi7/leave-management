@@ -24,16 +24,16 @@ pipeline {
 
         stage('Docker Build') {
             steps {
-                sh 'sudo docker build -t leave-management:1.0 .'
+                sh 'docker build -t leave-management:1.0 .'
             }
         }
 
         stage('Deploy') {
             steps {
                 sh '''
-                    sudo docker rm -f leave-management-app || true
+                    docker rm -f leave-management-app || true
 
-                    sudo docker run -d \
+                       docker run -d \
                         --name leave-management-app \
                         -p 8095:8080 \
                         leave-management:1.0
@@ -48,7 +48,7 @@ pipeline {
                     sleep 15
 
                     echo "Checking container..."
-                    sudo docker ps --filter name=leave-management-app
+                    docker ps --filter name=leave-management-app
 
                     echo "Checking application..."
                     curl -f http://host.docker.internal:8095/ || exit 1
@@ -64,7 +64,7 @@ pipeline {
 
         failure {
             echo 'Pipeline failed!'
-            sh 'sudo docker logs leave-management-app --tail 50 || true'
+            sh 'docker logs leave-management-app --tail 50 || true'
         }
     }
 }
