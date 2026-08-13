@@ -1,10 +1,10 @@
 pipeline {
-
     agent any
 
     environment {
-        IMAGE_NAME = 'leave-management:1.0'
-        CONTAINER_NAME = 'leave-management-app'
+        APP_NAME = 'leave-management-app'
+        IMAGE_NAME = 'leave-management'
+        IMAGE_TAG = '1.0'
         HOST_PORT = '8095'
         CONTAINER_PORT = '8080'
     }
@@ -32,7 +32,7 @@ pipeline {
         stage('Docker Build') {
             steps {
                 sh '''
-                    docker build -t ${IMAGE_NAME} .
+                    docker build -t ${IMAGE_NAME}:${IMAGE_TAG} .
                 '''
             }
         }
@@ -42,18 +42,19 @@ pipeline {
                 sh '''
                     echo "Stopping old container..."
 
-                    docker stop ${CONTAINER_NAME} || true
-                    docker rm ${CONTAINER_NAME} || true
+                    docker stop ${APP_NAME} 2>/dev/null || true
+                    docker rm ${APP_NAME} 2>/dev/null || true
 
                     echo "Starting new container..."
 
                     docker run -d \
-                        --name ${CONTAINER_NAME} \
+                        --name ${APP_NAME} \
                         -p ${HOST_PORT}:${CONTAINER_PORT} \
-                        ${IMAGE_NAME}
+                        ${IMAGE_NAME}:${IMAGE_TAG}
 
                     echo "Container started."
-                    docker ps --filter "name=${CONTAINER_NAME}"
+
+                    docker ps --filter name=${APP_NAME}
                 '''
             }
         }
@@ -63,28 +64,41 @@ pipeline {
                 sh '''
                     echo "Waiting for Spring Boot application..."
 
-                    for i in {1..30}
+                    for i in $(seq 1 30)
                     do
-                        echo "Verification attempt $i..."
+                        echo "Verification attempt $i/30..."
 
-                        RESPONSE=$(curl -s -o /tmp/app-response.txt \
+                        RESPONSE=$(curl \
+                            -s \
+                            -o /tmp/app-response.txt \
                             -w "%{http_code}" \
+                            --connect-timeout 3 \
+                            --max-time 5 \
                             http://localhost:${HOST_PORT}/ || true)
+
+                        echo "HTTP status: $RESPONSE"
 
                         if [ "$RESPONSE" = "200" ]; then
                             echo "========================================"
-                            echo "APPLICATION VERIFIED SUCCESSFULLY"
-                            echo "HTTP STATUS: $RESPONSE"
+                            echo "APPLICATION VERIFICATION SUCCESSFUL"
                             echo "========================================"
 
+                            echo "Application response:"
                             cat /tmp/app-response.txt
 
                             exit 0
                         fi
 
-                        echo "Application not ready yet."
-                        echo "HTTP status: $RESPONSE"
+                        if ! docker ps --format '{{.Names}}' | grep -q "^${APP_NAME}$"; then
+                            echo "Container has stopped unexpectedly!"
 
+                            echo "Container logs:"
+                            docker logs ${APP_NAME} || true
+
+                            exit 1
+                        fi
+
+                        echo "Application not ready yet..."
                         sleep 2
                     done
 
@@ -93,10 +107,10 @@ pipeline {
                     echo "========================================"
 
                     echo "Container status:"
-                    docker ps -a --filter "name=${CONTAINER_NAME}"
+                    docker ps -a --filter name=${APP_NAME}
 
                     echo "Container logs:"
-                    docker logs ${CONTAINER_NAME}
+                    docker logs ${APP_NAME} || true
 
                     exit 1
                 '''
@@ -105,11 +119,11 @@ pipeline {
     }
 
     post {
-
         success {
             echo '========================================'
-            echo 'CI/CD PIPELINE COMPLETED SUCCESSFULLY'
+            echo 'CI/CD PIPELINE SUCCESSFUL'
             echo '========================================'
+            echo 'Application deployed on port 8095'
         }
 
         failure {
@@ -118,12 +132,8 @@ pipeline {
             echo '========================================'
 
             sh '''
-                docker ps -a --filter "name=${CONTAINER_NAME}" || true
+                docker ps -a --filter name=${APP_NAME} || true
             '''
-        }
-
-        always {
-            echo 'Pipeline execution completed.'
         }
     }
 }
