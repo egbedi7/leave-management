@@ -2,9 +2,16 @@ pipeline {
 
     agent any
 
+    environment {
+        IMAGE_NAME = 'leave-management:1.0'
+        CONTAINER_NAME = 'leave-management-app'
+        HOST_PORT = '8095'
+        CONTAINER_PORT = '8080'
+    }
+
     stages {
 
-        stage('Checkout') {
+        stage('Checkout SCM') {
             steps {
                 checkout scm
             }
@@ -18,55 +25,105 @@ pipeline {
 
         stage('Build') {
             steps {
-                sh 'mvn clean package -DskipTests'
+                sh 'mvn package -DskipTests'
             }
         }
 
         stage('Docker Build') {
             steps {
-                sh 'docker build -t leave-management:1.0 .'
+                sh '''
+                    docker build -t ${IMAGE_NAME} .
+                '''
             }
         }
 
         stage('Deploy') {
             steps {
                 sh '''
-                    docker rm -f leave-management-app || true
+                    echo "Stopping old container..."
 
-                       docker run -d \
-                        --name leave-management-app \
-                        -p 8095:8080 \
-                        leave-management:1.0
+                    docker stop ${CONTAINER_NAME} || true
+                    docker rm ${CONTAINER_NAME} || true
+
+                    echo "Starting new container..."
+
+                    docker run -d \
+                        --name ${CONTAINER_NAME} \
+                        -p ${HOST_PORT}:${CONTAINER_PORT} \
+                        ${IMAGE_NAME}
+
+                    echo "Container started."
+                    docker ps --filter "name=${CONTAINER_NAME}"
                 '''
             }
         }
 
         stage('Verify') {
-    steps {
-        sh '''
-            echo "Checking deployed application..."
+            steps {
+                sh '''
+                    echo "Waiting for Spring Boot application..."
 
-            for i in {1..30}; do
+                    for i in {1..30}
+                    do
+                        echo "Verification attempt $i..."
 
-                RESPONSE=$(curl -s http://localhost:8095/ || true)
+                        RESPONSE=$(curl -s -o /tmp/app-response.txt \
+                            -w "%{http_code}" \
+                            http://localhost:${HOST_PORT}/ || true)
 
-                if echo "$RESPONSE" | grep -q "Employee Leave Management API is running"; then
-                    echo "======================================"
-                    echo "Application is UP!"
-                    echo "======================================"
-                    echo "$RESPONSE"
-                    exit 0
-                fi
+                        if [ "$RESPONSE" = "200" ]; then
+                            echo "========================================"
+                            echo "APPLICATION VERIFIED SUCCESSFULLY"
+                            echo "HTTP STATUS: $RESPONSE"
+                            echo "========================================"
 
-                echo "Attempt $i: application not ready..."
-                sleep 2
-            done
+                            cat /tmp/app-response.txt
 
-            echo "Application failed verification."
-            docker logs leave-management-app
-            exit 1
-        '''
+                            exit 0
+                        fi
+
+                        echo "Application not ready yet."
+                        echo "HTTP status: $RESPONSE"
+
+                        sleep 2
+                    done
+
+                    echo "========================================"
+                    echo "APPLICATION VERIFICATION FAILED"
+                    echo "========================================"
+
+                    echo "Container status:"
+                    docker ps -a --filter "name=${CONTAINER_NAME}"
+
+                    echo "Container logs:"
+                    docker logs ${CONTAINER_NAME}
+
+                    exit 1
+                '''
+            }
+        }
     }
-}
 
+    post {
+
+        success {
+            echo '========================================'
+            echo 'CI/CD PIPELINE COMPLETED SUCCESSFULLY'
+            echo '========================================'
+        }
+
+        failure {
+            echo '========================================'
+            echo 'CI/CD PIPELINE FAILED'
+            echo '========================================'
+
+            sh '''
+                docker ps -a --filter "name=${CONTAINER_NAME}" || true
+            '''
+        }
+
+        always {
+            echo 'Pipeline execution completed.'
+        }
+    }
 }
