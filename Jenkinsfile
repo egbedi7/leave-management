@@ -42,29 +42,31 @@ pipeline {
         }
 
         stage('Verify') {
-            steps {
-                sh '''
-                    echo "Waiting for application to start..."
-                    sleep 15
+    steps {
+        sh '''
+            echo "Checking deployed application..."
 
-                    echo "Checking container..."
-                    docker ps --filter name=leave-management-app
+            for i in {1..30}; do
 
-                    echo "Checking application..."
-                    curl -f http://host.docker.internal:8095/ || exit 1
-                '''
-            }
-        }
+                RESPONSE=$(curl -s http://localhost:8095/ || true)
+
+                if echo "$RESPONSE" | grep -q "Employee Leave Management API is running"; then
+                    echo "======================================"
+                    echo "Application is UP!"
+                    echo "======================================"
+                    echo "$RESPONSE"
+                    exit 0
+                fi
+
+                echo "Attempt $i: application not ready..."
+                sleep 2
+            done
+
+            echo "Application failed verification."
+            docker logs leave-management-app
+            exit 1
+        '''
     }
+}
 
-    post {
-        success {
-            echo 'Pipeline completed successfully!'
-        }
-
-        failure {
-            echo 'Pipeline failed!'
-            sh 'docker logs leave-management-app --tail 50 || true'
-        }
-    }
 }
